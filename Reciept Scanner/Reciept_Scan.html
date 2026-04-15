@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>Reciept Scanner</title>
+    </head>
+    <body>
+   
+        <h1>Reciept Scanner</h1>
+        
+        <input type="file" id="imageInput">
+        <button onClick="scanReceipt()">Scan Receipt</button>
+
+        <h3>Extracted Text:</h3>
+        <p id="output"></p>
+
+        <!--Tesseract.js -->
+        <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+        <script src="script.js"></script>
+    </body>
+</html>
