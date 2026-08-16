@@ -1,20 +1,217 @@
 <!DOCTYPE html>
-<html>
-    <head>
-        <title>Reciept Scanner</title>
-    </head>
-    <body>
-   
-        <h1>Reciept Scanner</h1>
-        
-        <input type="file" id="imageInput">
-        <button onClick="scanReceipt()">Scan Receipt</button>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Receipt Scanner & Expense Tracker</title>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 600px;
+            margin: 20px auto;
+            padding: 20px;
+            background-color: #f4f7f6;
+        }
+        .card {
+            background: #fff;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        input, select, button {
+            width: 100%;
+            padding: 10px;
+            margin-top: 5px;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        #output {
+            white-space: pre-wrap;
+            background: #eef2f5;
+            padding: 10px;
+            border-radius: 4px;
+            font-family: monospace;
+        }
+        .total-display {
+            font-size: 1.2em;
+            color: #28a745;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
 
-        <h3>Extracted Text:</h3>
-        <p id="output"></p>
+    <h2>🧾 Receipt Scanner & Expense Tracker</h2>
 
-        <!--Tesseract.js -->
-        <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
-        <script src="script.js"></script>
-    </body>
+    <div class="card">
+        <h3>1. Upload Receipt</h3>
+        <div class="form-group">
+            <input type="file" id="imageInput" accept="image/*">
+        </div>
+        <button onclick="scanAndAddReceipt()">Scan Receipt</button>
+    </div>
+
+    <div class="card">
+        <h3>2. View Spending Total</h3>
+        <div class="form-group">
+            <label for="timeframe">Select Timeframe:</label>
+            <select id="timeframe" onchange="updateSpendingDisplay()">
+                <option value="7">Past 7 Days (1 Week)</option>
+                <option value="30" selected>Past 30 Days (1 Month)</option>
+                <option value="90">Past 90 Days (3 Months)</option>
+                <option value="365">Past 365 Days (1 Year)</option>
+            </select>
+        </div>
+        <div class="total-display" id="totalDisplay">
+            Total Spent: $0.00
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Status & OCR Output</h3>
+        <div id="output">Ready to scan...</div>
+    </div>
+
+    <script>
+        // Load existing expenses from browser LocalStorage
+        let expenses = JSON.parse(localStorage.getItem("expenses")) || [];
+
+        // Calculate and show initial total on page load
+        document.addEventListener("DOMContentLoaded", updateSpendingDisplay);
+
+        // --- Core Scanning Function ---
+        async function scanAndAddReceipt() {
+            const input = document.getElementById("imageInput");
+            const output = document.getElementById("output");
+            const file = input.files[0];
+
+            if (!file) {
+                alert("Please upload an image first.");
+                return;
+            }
+
+            output.innerText = "Scanning receipt using OCR...";
+
+            try {
+                // 1. Perform OCR using Tesseract.js
+                const { data: { text } } = await Tesseract.recognize(file, "eng", {
+                    logger: m => {
+                        if (m.status === 'recognizing text') {
+                            output.innerText = `Scanning: ${Math.round(m.progress * 100)}%`;
+                        }
+                    }
+                });
+
+                // 2. Parse the extracted text
+                const { amount, date } = extractReceiptData(text);
+
+                if (!amount) {
+                    output.innerText = "Scan Complete!\n\nRaw Text:\n" + text + 
+                        "\n\n❌ Could not automatically detect a total price. Try another image.";
+                    return;
+                }
+
+                // 3. Save to storage
+                saveExpense(amount, date);
+
+                // 4. Update UI
+                updateSpendingDisplay();
+
+                output.innerText = `✅ Successfully Added!\n` +
+                    `• Total: $${amount.toFixed(2)}\n` +
+                    `• Date: ${date.toLocaleDateString()}\n\n` +
+                    `Raw OCR Text:\n${text}`;
+
+            } catch (err) {
+                console.error("OCR Error:", err);
+                output.innerText = "Error parsing receipt image.";
+            }
+        }
+
+        // --- Helper: Extract Date and Total from Raw Text ---
+        function extractReceiptData(text) {
+            const lines = text.split("\n");
+            let totalAmount = null;
+            let receiptDate = null;
+
+            const priceRegex = /\$?(\d+[\.,]\d{2})/;
+            const dateRegex = /(\b\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4}\b)/;
+
+            for (const line of lines) {
+                const lower = line.toLowerCase();
+
+                // Look for date if not found yet
+                if (!receiptDate && dateRegex.test(line)) {
+                    const matchedDate = line.match(dateRegex)[0];
+                    const parsedDate = new Date(matchedDate);
+                    if (!isNaN(parsedDate.getTime())) {
+                        receiptDate = parsedDate;
+                    }
+                }
+
+                // Look for line containing total keywords
+                if (lower.includes("total") || lower.includes("amount due") || lower.includes("balance")) {
+                    const priceMatch = line.match(priceRegex);
+                    if (priceMatch) {
+                        totalAmount = parseFloat(priceMatch[1].replace(",", "."));
+                    }
+                }
+            }
+
+            // Fallback to current date if receipt date couldn't be read
+            if (!receiptDate) {
+                receiptDate = new Date();
+            }
+
+            return { amount: totalAmount, date: receiptDate };
+        }
+
+        // --- Helper: Save to LocalStorage ---
+        function saveExpense(amount, date) {
+            const newExpense = {
+                id: Date.now(),
+                amount: amount,
+                date: date.toISOString()
+            };
+
+            expenses.push(newExpense);
+            localStorage.setItem("expenses", JSON.stringify(expenses));
+        }
+
+        // --- Helper: Update Total Spending Display ---
+        function updateSpendingDisplay() {
+            const days = parseInt(document.getElementById("timeframe").value);
+            const now = new Date();
+            const cutoffDate = new Date();
+            cutoffDate.setDate(now.getDate() - days);
+
+            const total = expenses
+                .filter(item => new Date(item.date) >= cutoffDate)
+                .reduce((sum, item) => sum + item.amount, 0);
+
+            document.getElementById("totalDisplay").innerText = 
+                `Total Spent: $${total.toFixed(2)}`;
+        }
+    </script>
+</body>
 </html>
